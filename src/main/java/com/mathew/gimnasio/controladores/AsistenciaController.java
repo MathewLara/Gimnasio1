@@ -145,6 +145,81 @@ public class AsistenciaController {
     }
 
     /**
+     * REGISTRO DE ASISTENCIA BUSCANDO AUTOMÁTICAMENTE POR CÉDULA, USUARIO O NOMBRE COMPLETO
+     * URL: POST /Gimnasio/api/accesos/facial/buscar?cedula=...&codigo=...&nombre=...
+     */
+    @POST
+    @Path("/facial/buscar")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response procesarAccesoFacialPorDatos(
+            @QueryParam("cedula") String cedula,
+            @QueryParam("codigo") String codigo,
+            @QueryParam("nombre") String nombre) {
+
+        try (Connection conn = ConexionDB.getConnection()) {
+            Integer idCliente = null;
+
+            // 1. Buscar por cédula (registro público)
+            if (cedula != null && !cedula.trim().isEmpty()) {
+                String sqlCedula =
+                        "SELECT c.id_cliente FROM clientes c " +
+                                "JOIN usuarios u ON u.id_usuario = c.id_usuario " +
+                                "WHERE TRIM(u.cedula) = TRIM(?) " +
+                                "ORDER BY c.id_cliente DESC LIMIT 1";
+                try (PreparedStatement ps = conn.prepareStatement(sqlCedula)) {
+                    ps.setString(1, cedula.trim());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) idCliente = rs.getInt("id_cliente");
+                    }
+                }
+            }
+
+            // 2. Si no apareció, buscar por usuario (login) == codigo de la app móvil
+            if (idCliente == null && codigo != null && !codigo.trim().isEmpty()) {
+                String sqlUsuario =
+                        "SELECT c.id_cliente FROM clientes c " +
+                                "JOIN usuarios u ON u.id_usuario = c.id_usuario " +
+                                "WHERE LOWER(TRIM(u.usuario)) = LOWER(TRIM(?)) " +
+                                "ORDER BY c.id_cliente DESC LIMIT 1";
+                try (PreparedStatement ps = conn.prepareStatement(sqlUsuario)) {
+                    ps.setString(1, codigo.trim());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) idCliente = rs.getInt("id_cliente");
+                    }
+                }
+            }
+
+            // 3. Si no apareció, buscar por nombre + apellido (creado desde Recepción)
+            if (idCliente == null && nombre != null && !nombre.trim().isEmpty()) {
+                String sqlNombre =
+                        "SELECT c.id_cliente FROM clientes c " +
+                                "WHERE LOWER(TRIM(COALESCE(c.nombre, '') || ' ' || COALESCE(c.apellido, ''))) = LOWER(TRIM(?)) " +
+                                "ORDER BY c.id_cliente DESC LIMIT 1";
+                try (PreparedStatement ps = conn.prepareStatement(sqlNombre)) {
+                    ps.setString(1, nombre.trim());
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) idCliente = rs.getInt("id_cliente");
+                    }
+                }
+            }
+
+            if (idCliente != null) {
+                return procesarAccesoFacial(idCliente);
+            }
+
+            return Response.status(404)
+                    .entity("{\"estado\": \"REJECTED\", \"mensaje\": \"Socio no encontrado en la web (verifica nombre o usuario)\"}")
+                    .build();
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            return Response.status(500)
+                    .entity("{\"estado\": \"ERROR\", \"mensaje\": \"Error interno al buscar socio\"}")
+                    .build();
+        }
+    }
+
+    /**
      * REGISTRO DE ASISTENCIA INTELIGENTE (ENTRADA / SALIDA) POR RECONOCIMIENTO FACIAL
      * URL: POST /Gimnasio/api/accesos/facial/{idCliente}
      * Retorna JSON con estado: ACCEPTED, REJECTED o DUPLICATE.
