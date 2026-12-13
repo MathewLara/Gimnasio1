@@ -41,16 +41,27 @@ public class UsuarioDAO {
 
         try {
             conn = ConexionDB.getConnection();
-            conn.setAutoCommit(false); // Inicia transacción atómica
+            conn.setAutoCommit(false);
 
-            // --- A. Inserción de credenciales base ---
-            String sqlUsuario = "INSERT INTO usuarios (id_rol, usuario, contrasena, activo) VALUES (?, ?, ?, ?)";
+            String nombre = (u.getNombre() != null) ? u.getNombre().trim() : "N/A";
+            String apellido = (u.getApellido() != null) ? u.getApellido().trim() : "N/A";
+            String cedula = limpiarTexto(u.getCedula());
+            String telefono = limpiarTexto(u.getTelefono());
+            java.sql.Date fechaSql = parseFecha(u.getFechaNacimiento());
+
+            // --- A. Inserción en usuarios (ahora con nombre, apellido, cedula, telefono y fecha) ---
+            String sqlUsuario = "INSERT INTO usuarios (id_rol, usuario, contrasena, activo, nombre, apellido, cedula, telefono, fecha_nacimiento) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
             psUsuario = conn.prepareStatement(sqlUsuario, Statement.RETURN_GENERATED_KEYS);
 
             psUsuario.setInt(1, u.getIdRol());
             psUsuario.setString(2, u.getUsuario());
             psUsuario.setString(3, SecurityUtil.encriptar(u.getContrasena()));
             psUsuario.setBoolean(4, false);
+            psUsuario.setString(5, nombre);
+            psUsuario.setString(6, apellido);
+            psUsuario.setString(7, cedula);
+            psUsuario.setString(8, telefono);
+            psUsuario.setDate(9, fechaSql);
 
             if (psUsuario.executeUpdate() == 0) throw new SQLException("Fallo al insertar usuario.");
 
@@ -62,14 +73,7 @@ public class UsuarioDAO {
             }
 
             // --- B. Inserción de perfil de cliente ---
-            String nombre = (u.getNombre() != null) ? u.getNombre() : "N/A";
-            String apellido = (u.getApellido() != null) ? u.getApellido() : "N/A";
-            String emailLimpio = u.getEmail().trim().toLowerCase();
-
-            java.sql.Date fechaSql = null;
-            if (u.getFechaNacimiento() != null && !u.getFechaNacimiento().isEmpty()) {
-                try { fechaSql = java.sql.Date.valueOf(u.getFechaNacimiento()); } catch (Exception e) {}
-            }
+            String emailLimpio = (u.getEmail() != null) ? u.getEmail().trim().toLowerCase() : null;
 
             String sqlCliente = "INSERT INTO clientes (id_usuario, nombre, apellido, email, telefono, fecha_nacimiento) VALUES (?, ?, ?, ?, ?, ?)";
             psCliente = conn.prepareStatement(sqlCliente);
@@ -77,9 +81,8 @@ public class UsuarioDAO {
             psCliente.setString(2, nombre);
             psCliente.setString(3, apellido);
             psCliente.setString(4, emailLimpio);
-            psCliente.setString(5, u.getTelefono());
+            psCliente.setString(5, telefono);
             psCliente.setDate(6, fechaSql);
-
             psCliente.executeUpdate();
 
             // --- C. Inserción de token de verificación ---
@@ -89,7 +92,6 @@ public class UsuarioDAO {
             psCodigo.setString(2, codigoGenerado);
             psCodigo.executeUpdate();
 
-            // --- Confirmación de transacción ---
             conn.commit();
             return true;
 
@@ -284,8 +286,9 @@ public class UsuarioDAO {
         StringBuilder json = new StringBuilder("[");
 
         String sql = "SELECT u.id_usuario, u.usuario, u.nombre, u.apellido, u.activo, r.nombre_rol, " +
-                "COALESCE(c.email, e.email) as email, " +
-                "c.telefono as telefono " +
+                "u.cedula, COALESCE(u.telefono, c.telefono) AS telefono, " +
+                "COALESCE(u.fecha_nacimiento, c.fecha_nacimiento) AS fecha_nacimiento, " +
+                "COALESCE(c.email, e.email) AS email " +
                 "FROM usuarios u " +
                 "INNER JOIN roles r ON u.id_rol = r.id_rol " +
                 "LEFT JOIN clientes c ON u.id_usuario = c.id_usuario " +
@@ -302,6 +305,7 @@ public class UsuarioDAO {
                 boolean first = true;
                 while (rs.next()) {
                     if (!first) json.append(",");
+                    Date fn = rs.getDate("fecha_nacimiento");
                     json.append("{")
                             .append("\"id\":").append(rs.getInt("id_usuario")).append(",")
                             .append("\"usuario\":\"").append(rs.getString("usuario")).append("\",")
@@ -310,7 +314,9 @@ public class UsuarioDAO {
                             .append("\"rol\":\"").append(rs.getString("nombre_rol")).append("\",")
                             .append("\"activo\":").append(rs.getBoolean("activo")).append(",")
                             .append("\"email\":\"").append(rs.getString("email") != null ? rs.getString("email") : "").append("\",")
-                            .append("\"telefono\":\"").append(rs.getString("telefono") != null ? rs.getString("telefono") : "").append("\"")
+                            .append("\"telefono\":\"").append(rs.getString("telefono") != null ? rs.getString("telefono") : "").append("\",")
+                            .append("\"cedula\":\"").append(rs.getString("cedula") != null ? rs.getString("cedula") : "").append("\",")
+                            .append("\"fechaNacimiento\":\"").append(fn != null ? fn.toString() : "").append("\"")
                             .append("}");
                     first = false;
                 }
@@ -352,7 +358,11 @@ public class UsuarioDAO {
             conn = ConexionDB.getConnection();
             conn.setAutoCommit(false);
 
-            String sqlUser = "INSERT INTO usuarios (id_rol, usuario, contrasena, activo, nombre, apellido, id_empresa) VALUES (?, ?, ?, true, ?, ?, ?)";
+            String cedula = limpiarTexto(u.getCedula());
+            String telefono = limpiarTexto(u.getTelefono());
+            java.sql.Date fechaSql = parseFecha(u.getFechaNacimiento());
+
+            String sqlUser = "INSERT INTO usuarios (id_rol, usuario, contrasena, activo, nombre, apellido, cedula, telefono, fecha_nacimiento, id_empresa) VALUES (?, ?, ?, true, ?, ?, ?, ?, ?, ?)";
             int nuevoIdUsuario = -1;
 
             try (PreparedStatement ps = conn.prepareStatement(sqlUser, Statement.RETURN_GENERATED_KEYS)) {
@@ -361,7 +371,10 @@ public class UsuarioDAO {
                 ps.setString(3, SecurityUtil.encriptar(u.getContrasena()));
                 ps.setString(4, u.getNombre());
                 ps.setString(5, u.getApellido());
-                ps.setInt(6, u.getIdEmpresa());
+                ps.setString(6, cedula);
+                ps.setString(7, telefono);
+                ps.setDate(8, fechaSql);
+                ps.setInt(9, u.getIdEmpresa());
                 ps.executeUpdate();
 
                 ResultSet rs = ps.getGeneratedKeys();
@@ -376,14 +389,15 @@ public class UsuarioDAO {
             }
 
             if (u.getIdRol() == 4) { // Entidad Cliente
-                String sqlCli = "INSERT INTO clientes (id_usuario, nombre, apellido, email, telefono, id_empresa) VALUES (?, ?, ?, ?, ?, ?)";
+                String sqlCli = "INSERT INTO clientes (id_usuario, nombre, apellido, email, telefono, fecha_nacimiento, id_empresa) VALUES (?, ?, ?, ?, ?, ?, ?)";
                 try (PreparedStatement psCli = conn.prepareStatement(sqlCli)) {
                     psCli.setInt(1, nuevoIdUsuario);
                     psCli.setString(2, u.getNombre());
                     psCli.setString(3, u.getApellido());
                     psCli.setString(4, u.getEmail());
-                    psCli.setString(5, u.getTelefono());
-                    psCli.setInt(6, u.getIdEmpresa());
+                    psCli.setString(5, telefono);
+                    psCli.setDate(6, fechaSql);
+                    psCli.setInt(7, u.getIdEmpresa());
                     psCli.executeUpdate();
                 }
             } else if (u.getIdRol() == 3) { // Entidad Entrenador
@@ -423,10 +437,14 @@ public class UsuarioDAO {
             conn = ConexionDB.getConnection();
             conn.setAutoCommit(false);
 
+            String cedula = limpiarTexto(u.getCedula());
+            String telefono = limpiarTexto(u.getTelefono());
+            java.sql.Date fechaSql = parseFecha(u.getFechaNacimiento());
+
             boolean cambiaPass = (u.getContrasena() != null && !u.getContrasena().trim().isEmpty());
             String sqlUser = cambiaPass
-                    ? "UPDATE usuarios SET id_rol=?, usuario=?, contrasena=?, nombre=?, apellido=? WHERE id_usuario=?"
-                    : "UPDATE usuarios SET id_rol=?, usuario=?, nombre=?, apellido=? WHERE id_usuario=?";
+                    ? "UPDATE usuarios SET id_rol=?, usuario=?, contrasena=?, nombre=?, apellido=?, cedula=?, telefono=?, fecha_nacimiento=? WHERE id_usuario=?"
+                    : "UPDATE usuarios SET id_rol=?, usuario=?, nombre=?, apellido=?, cedula=?, telefono=?, fecha_nacimiento=? WHERE id_usuario=?";
 
             try (PreparedStatement ps = conn.prepareStatement(sqlUser)) {
                 ps.setInt(1, u.getIdRol());
@@ -435,23 +453,30 @@ public class UsuarioDAO {
                     ps.setString(3, SecurityUtil.encriptar(u.getContrasena()));
                     ps.setString(4, u.getNombre());
                     ps.setString(5, u.getApellido());
-                    ps.setInt(6, u.getIdUsuario());
+                    ps.setString(6, cedula);
+                    ps.setString(7, telefono);
+                    ps.setDate(8, fechaSql);
+                    ps.setInt(9, u.getIdUsuario());
                 } else {
                     ps.setString(3, u.getNombre());
                     ps.setString(4, u.getApellido());
-                    ps.setInt(5, u.getIdUsuario());
+                    ps.setString(5, cedula);
+                    ps.setString(6, telefono);
+                    ps.setDate(7, fechaSql);
+                    ps.setInt(8, u.getIdUsuario());
                 }
                 ps.executeUpdate();
             }
 
             if (u.getIdRol() == 4) {
-                String sqlCli = "UPDATE clientes SET nombre=?, apellido=?, email=?, telefono=? WHERE id_usuario=?";
+                String sqlCli = "UPDATE clientes SET nombre=?, apellido=?, email=?, telefono=?, fecha_nacimiento=? WHERE id_usuario=?";
                 try (PreparedStatement psCli = conn.prepareStatement(sqlCli)) {
                     psCli.setString(1, u.getNombre());
                     psCli.setString(2, u.getApellido());
                     psCli.setString(3, u.getEmail());
-                    psCli.setString(4, u.getTelefono());
-                    psCli.setInt(5, u.getIdUsuario());
+                    psCli.setString(4, telefono);
+                    psCli.setDate(5, fechaSql);
+                    psCli.setInt(6, u.getIdUsuario());
                     psCli.executeUpdate();
                 }
             } else if (u.getIdRol() == 3) {
@@ -658,4 +683,16 @@ public class UsuarioDAO {
     public Usuario obtenerPorId(int id) { return null; }
     public boolean actualizar(Usuario u) { return false; }
     public boolean eliminar(int id) { return false; }
+    private java.sql.Date parseFecha(String fechaStr) {
+        if (fechaStr == null || fechaStr.trim().isEmpty()) return null;
+        try {
+            return java.sql.Date.valueOf(fechaStr.trim());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String limpiarTexto(String texto) {
+        return (texto != null && !texto.trim().isEmpty()) ? texto.trim() : null;
+    }
 }
