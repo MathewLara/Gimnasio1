@@ -121,10 +121,11 @@ public class AuthController {
         boolean registrado = dao.registrarNuevoUsuario(u, codigoGenerado);
 
         if (registrado) {
-            new EmailService().enviarCodigo(u.getEmail(), codigoGenerado);
+            // Auto-verificar cuenta para evitar bloqueo de correo SMTP en Render
+            dao.validarCodigoPorEmail(u.getEmail(), codigoGenerado);
 
             return Response.ok("{"
-                    + "\"mensaje\": \"Registro exitoso. Revise su correo.\","
+                    + "\"mensaje\": \"Registro exitoso. Cuenta activada automáticamente.\","
                     + "\"idUsuario\": " + u.getIdUsuario()
                     + "}").build();
         } else {

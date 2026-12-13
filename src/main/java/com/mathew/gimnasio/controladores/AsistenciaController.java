@@ -101,7 +101,51 @@ public class AsistenciaController {
         }
     }
     /**
-     * REGISTRO DE ASISTENCIA POR RECONOCIMIENTO FACIAL (APK / FastAPI)
+     * REGISTRO DE ASISTENCIA POR CÉDULA (para socios nuevos registrados desde la app móvil)
+     * URL: POST /Gimnasio/api/accesos/facial/cedula/{cedula}
+     */
+    @POST
+    @Path("/facial/cedula/{cedula}")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response procesarAccesoFacialPorCedula(@PathParam("cedula") String cedula) {
+        if (cedula == null || cedula.trim().isEmpty()) {
+            return Response.status(400)
+                    .entity("{\"estado\": \"REJECTED\", \"mensaje\": \"Cédula no proporcionada\"}")
+                    .build();
+        }
+
+        try (Connection conn = ConexionDB.getConnection()) {
+            String sqlBuscar =
+                    "SELECT c.id_cliente " +
+                            "FROM clientes c " +
+                            "JOIN usuarios u ON u.id_usuario = c.id_usuario " +
+                            "WHERE TRIM(u.cedula) = TRIM(?) " +
+                            "ORDER BY c.id_cliente DESC LIMIT 1";
+
+            try (PreparedStatement ps = conn.prepareStatement(sqlBuscar)) {
+                ps.setString(1, cedula.trim());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        int idCliente = rs.getInt("id_cliente");
+                        return procesarAccesoFacial(idCliente);
+                    }
+                }
+            }
+
+            return Response.status(404)
+                    .entity("{\"estado\": \"REJECTED\", \"mensaje\": \"No existe un socio registrado en la web con esa cédula\"}")
+                    .build();
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            return Response.status(500)
+                    .entity("{\"estado\": \"ERROR\", \"mensaje\": \"Error interno al buscar socio por cédula\"}")
+                    .build();
+        }
+    }
+
+    /**
+     * REGISTRO DE ASISTENCIA INTELIGENTE (ENTRADA / SALIDA) POR RECONOCIMIENTO FACIAL
      * URL: POST /Gimnasio/api/accesos/facial/{idCliente}
      * Retorna JSON con estado: ACCEPTED, REJECTED o DUPLICATE.
      */
@@ -153,10 +197,12 @@ public class AsistenciaController {
                         .build();
             }
 
-            // 2. Ventana de duplicados (5 minutos)
+            // 2. Ventana anti-duplicados de 20 segundos (aplica tanto a entrada como a salida)
             String sqlDup =
                     "SELECT id_asistencia FROM asistencias " +
-                            "WHERE id_cliente = ? AND fecha_hora_ingreso >= (CURRENT_TIMESTAMP - INTERVAL '5 minutes') " +
+                            "WHERE id_cliente = ? " +
+                            "AND (fecha_hora_ingreso >= (CURRENT_TIMESTAMP - INTERVAL '20 seconds') " +
+                            "     OR fecha_hora_salida >= (CURRENT_TIMESTAMP - INTERVAL '20 seconds')) " +
                             "ORDER BY id_asistencia DESC LIMIT 1";
 
             try (PreparedStatement psDup = conn.prepareStatement(sqlDup)) {
@@ -164,13 +210,39 @@ public class AsistenciaController {
                 try (ResultSet rsDup = psDup.executeQuery()) {
                     if (rsDup.next()) {
                         return Response.ok(
-                                "{\"estado\": \"DUPLICATE\", \"cliente\": \"" + nombreCompleto + "\", \"mensaje\": \"Asistencia ya registrada hace menos de 5 minutos\"}"
+                                "{\"estado\": \"DUPLICATE\", \"cliente\": \"" + nombreCompleto + "\", \"mensaje\": \"Espera 20 segundos antes de volver a escanear\"}"
                         ).build();
                     }
                 }
             }
 
-            // 3. Registrar asistencia válida
+            // 3. Lógica Toggle Entrada / Salida (igual que el escáner QR)
+            String sqlAbierta =
+                    "SELECT id_asistencia FROM asistencias " +
+                            "WHERE id_cliente = ? AND fecha_hora_salida IS NULL " +
+                            "AND DATE(fecha_hora_ingreso) = CURRENT_DATE " +
+                            "ORDER BY id_asistencia DESC LIMIT 1";
+
+            try (PreparedStatement psAb = conn.prepareStatement(sqlAbierta)) {
+                psAb.setInt(1, idCliente);
+                try (ResultSet rsAb = psAb.executeQuery()) {
+                    if (rsAb.next()) {
+                        // CASO A: MARCAR SALIDA
+                        int idAsistencia = rsAb.getInt("id_asistencia");
+                        String sqlSalida = "UPDATE asistencias SET fecha_hora_salida = CURRENT_TIMESTAMP WHERE id_asistencia = ?";
+                        try (PreparedStatement psUpd = conn.prepareStatement(sqlSalida)) {
+                            psUpd.setInt(1, idAsistencia);
+                            psUpd.executeUpdate();
+                        }
+
+                        return Response.ok(
+                                "{\"estado\": \"ACCEPTED\", \"tipo\": \"SALIDA\", \"cliente\": \"" + nombreCompleto + "\", \"mensaje\": \"SALIDA: ¡Hasta luego, " + nombreCompleto + "!\"}"
+                        ).build();
+                    }
+                }
+            }
+
+            // CASO B: MARCAR ENTRADA
             String codigoUnico = "FACIAL_" + idCliente + "_" + System.currentTimeMillis();
             String sqlInsert =
                     "INSERT INTO asistencias (id_cliente, fecha_hora_ingreso, dispositivo_qr, codigo_validado, estado) " +
@@ -183,7 +255,7 @@ public class AsistenciaController {
             }
 
             return Response.ok(
-                    "{\"estado\": \"ACCEPTED\", \"cliente\": \"" + nombreCompleto + "\", \"fechaVencimiento\": \"" + fechaVencimiento + "\", \"mensaje\": \"¡Bienvenido, " + nombreCompleto + "!\"}"
+                    "{\"estado\": \"ACCEPTED\", \"tipo\": \"ENTRADA\", \"cliente\": \"" + nombreCompleto + "\", \"fechaVencimiento\": \"" + fechaVencimiento + "\", \"mensaje\": \"ENTRADA: ¡Bienvenido, " + nombreCompleto + "!\"}"
             ).build();
 
         } catch (Exception e) {
