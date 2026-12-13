@@ -340,4 +340,61 @@ public class AsistenciaController {
                     .build();
         }
     }
+    /**
+     * CONSULTAR DATOS DEL SOCIO POR CÉDULA (para autocompletar en la app móvil FitAccess)
+     * URL: GET /Gimnasio/api/accesos/cliente-por-cedula/{cedula}
+     */
+    @GET
+    @Path("/cliente-por-cedula/{cedula}")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response buscarClientePorCedula(@PathParam("cedula") String cedula) {
+        if (cedula == null || cedula.trim().isEmpty()) {
+            return Response.status(400)
+                    .entity("{\"mensaje\": \"Cédula inválida\"}")
+                    .build();
+        }
+
+        String sql =
+                "SELECT c.id_cliente, u.usuario, " +
+                        "COALESCE(u.nombre, c.nombre) AS nombre, " +
+                        "COALESCE(u.apellido, c.apellido) AS apellido, " +
+                        "u.cedula " +
+                        "FROM usuarios u " +
+                        "JOIN clientes c ON c.id_usuario = u.id_usuario " +
+                        "WHERE TRIM(u.cedula) = TRIM(?) " +
+                        "ORDER BY c.id_cliente DESC LIMIT 1";
+
+        try (Connection conn = ConexionDB.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+
+            ps.setString(1, cedula.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    String nom = rs.getString("nombre") != null ? rs.getString("nombre").trim() : "";
+                    String ape = rs.getString("apellido") != null ? rs.getString("apellido").trim() : "";
+                    String nombreCompleto = (nom + " " + ape).trim().replace("\"", "");
+                    String codigo = rs.getString("usuario") != null
+                            ? rs.getString("usuario").trim().toLowerCase().replace("\"", "")
+                            : cedula.trim();
+
+                    return Response.ok("{"
+                            + "\"idCliente\": " + rs.getInt("id_cliente") + ","
+                            + "\"nombre\": \"" + nombreCompleto + "\","
+                            + "\"codigo\": \"" + codigo + "\","
+                            + "\"cedula\": \"" + cedula.trim() + "\""
+                            + "}").build();
+                }
+            }
+
+            return Response.status(404)
+                    .entity("{\"mensaje\": \"No existe un socio registrado en la web con esa cédula\"}")
+                    .build();
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            return Response.status(500)
+                    .entity("{\"mensaje\": \"Error interno al buscar socio por cédula\"}")
+                    .build();
+        }
+    }
 }
